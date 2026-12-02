@@ -4,6 +4,13 @@ const STATUS_LABELS = {
   maintenance: ['Manutenção', 'bad'],
 };
 const loanMessage = document.getElementById('loan-message');
+
+function warrantyBadge(warranty) {
+  if (!warranty) return el('span', { class: 'badge' }, 'Indisponível');
+  if (warranty.status === 'active') return el('span', { class: 'badge ok' }, `Ativa até ${formatDate(warranty.warranty_end)}`);
+  if (warranty.status === 'expired') return el('span', { class: 'badge bad' }, `Vencida em ${formatDate(warranty.warranty_end)}`);
+  return el('span', { class: 'badge bad' }, 'Não encontrada');
+}
 const listMessage = document.getElementById('list-message');
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -30,6 +37,7 @@ async function loadEquipment() {
         el('td', {}, usd.format(item.value_usd)),
         el('td', {}, item.value_brl === null ? '-' : brl.format(item.value_brl)),
         el('td', {}, el('span', { class: `badge ${css}` }, label)),
+        el('td', {}, warrantyBadge(item.warranty)),
         el('td', {}, item.location)
       );
     })
@@ -37,7 +45,10 @@ async function loadEquipment() {
 
   const available = items.filter((item) => item.status === 'available');
   document.getElementById('equipment-id').replaceChildren(
-    ...available.map((item) => el('option', { value: item.id }, `${item.asset_tag} — ${item.brand} ${item.model}`))
+    ...available.map((item) => {
+      const semGarantia = item.warranty && item.warranty.status !== 'active' ? ' (sem garantia)' : '';
+      return el('option', { value: item.id }, `${item.asset_tag} — ${item.brand} ${item.model}${semGarantia}`);
+    })
   );
 }
 

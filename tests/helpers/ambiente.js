@@ -52,11 +52,58 @@ function dataISO(data) {
   return `${data.getFullYear()}-${mes}-${dia}`;
 }
 
-function instalarApisFalsas({ cotacao = 5, feriados = () => [] } = {}) {
-  const estado = { cotacaoFora: false, feriadosFora: false, chamadas: { cotacao: [], feriados: [] } };
+function garantiaFalsa(serial, vencida) {
+  return {
+    serial_number: serial,
+    supplier: 'Fornecedor de Teste',
+    purchase_date: '2024-01-10',
+    warranty_end: vencida ? '2025-01-10' : '2099-01-10',
+    support_level: 'Garantia de teste',
+    status: vencida ? 'expired' : 'active',
+    days_remaining: vencida ? 0 : 20000,
+  };
+}
+
+function responderGarantia(endereco, estado) {
+  const url = new URL(endereco);
+  const vencida = (serial) => estado.garantiasVencidas.has(serial);
+  const conhecida = (serial) => !estado.garantiasDesconhecidas.has(serial);
+
+  if (url.pathname === '/warranties') {
+    const serials = url.searchParams.get('serials').split(',');
+    return json({
+      warranties: serials.filter(conhecida).map((s) => garantiaFalsa(s, vencida(s))),
+      not_found: serials.filter((s) => !conhecida(s)),
+    });
+  }
+
+  const serial = decodeURIComponent(url.pathname.split('/').pop());
+  if (!conhecida(serial)) return json({ error: { code: 'NOT_FOUND', message: 'Garantia não encontrada.' } }, 404);
+  return json(garantiaFalsa(serial, vencida(serial)));
+}
+
+function instalarApisFalsas({ cotacao = 5, feriados = () => [], garantiasVencidas = [] } = {}) {
+  const estado = {
+    cotacaoFora: false,
+    feriadosFora: false,
+    garantiaFora: false,
+    garantiasVencidas: new Set(garantiasVencidas),
+    garantiasDesconhecidas: new Set(),
+    chamadas: { cotacao: [], feriados: [], garantia: [] },
+  };
 
   globalThis.fetch = async (url, opcoes) => {
     const endereco = String(url);
+
+    if (process.env.WARRANTY_API_URL && endereco.startsWith(process.env.WARRANTY_API_URL)) {
+      const chave = opcoes?.headers?.['X-Service-Key'];
+      estado.chamadas.garantia.push({ url: endereco, chave });
+      if (estado.garantiaFora) throw new Error('WarrantyAPI fora do ar (simulado)');
+      if (chave !== process.env.WARRANTY_API_KEY) {
+        return json({ error: { code: 'UNAUTHORIZED', message: 'Chave de serviço inválida.' } }, 401);
+      }
+      return responderGarantia(endereco, estado);
+    }
 
     if (endereco.includes('awesomeapi.com.br')) {
       estado.chamadas.cotacao.push(endereco);
@@ -79,6 +126,10 @@ function instalarApisFalsas({ cotacao = 5, feriados = () => [] } = {}) {
 
 function restaurarFetch() {
   globalThis.fetch = realFetch;
+}
+
+function limparCacheGarantia() {
+  require('../../src/services/warrantyService').limparCache();
 }
 
 let proximoIp = 1;
@@ -164,6 +215,7 @@ module.exports = {
   prepararAmbiente,
   instalarApisFalsas,
   restaurarFetch,
+  limparCacheGarantia,
   iniciarServidor,
   criarCliente,
   codigoTotp,

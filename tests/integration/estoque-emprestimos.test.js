@@ -5,6 +5,7 @@ const {
   prepararAmbiente,
   instalarApisFalsas,
   restaurarFetch,
+  limparCacheGarantia,
   iniciarServidor,
   ativarDoisFatores,
   proximoDiaUtil,
@@ -73,6 +74,36 @@ describe('estoque: permissões e dados', () => {
     assert.ok(apis.chamadas.cotacao.length >= 1);
   });
 
+  test('integração com a WarrantyAPI: cada item traz a garantia, consultada em lote com a chave de serviço', async () => {
+    limparCacheGarantia();
+    const antes = apis.chamadas.garantia.length;
+    const r = await ana.chamar('GET', '/api/equipment');
+    for (const item of r.corpo) {
+      assert.equal(item.warranty.serial_number, item.serial_number);
+      assert.equal(item.warranty.status, 'active');
+      assert.equal(item.warranty.source, 'WarrantyAPI');
+    }
+    const chamadas = apis.chamadas.garantia.slice(antes);
+    assert.equal(chamadas.length, 1, 'deveria ser uma única chamada em lote');
+    assert.match(chamadas[0].url, /\/warranties\?serials=/);
+    assert.equal(chamadas[0].chave, process.env.WARRANTY_API_KEY);
+  });
+
+  test('WarrantyAPI fora do ar: o estoque continua funcionando e a garantia vem como null', async () => {
+    limparCacheGarantia();
+    apis.garantiaFora = true;
+    try {
+      const lista = await ana.chamar('GET', '/api/equipment');
+      assert.equal(lista.status, 200);
+      assert.equal(lista.corpo.length, 5);
+      assert.ok(lista.corpo.every((item) => item.warranty === null));
+      assert.equal((await ana.chamar('GET', '/api/equipment/2')).corpo.warranty, null);
+    } finally {
+      apis.garantiaFora = false;
+      limparCacheGarantia();
+    }
+  });
+
   test('filtros por status e por tipo', async () => {
     const disponiveis = await ana.chamar('GET', '/api/equipment?status=available');
     assert.deepEqual(disponiveis.corpo.map((e) => e.asset_tag).sort(), ['TI-0002', 'TI-0004']);
@@ -90,6 +121,7 @@ describe('estoque: permissões e dados', () => {
     assert.equal(r.status, 200);
     assert.equal(r.corpo.asset_tag, 'TI-0004');
     assert.equal(r.corpo.value_brl, 549 * COTACAO);
+    assert.equal(r.corpo.warranty.status, 'active');
     assert.equal((await ana.chamar('GET', '/api/equipment/999')).status, 404);
   });
 });
