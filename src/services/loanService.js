@@ -4,6 +4,7 @@ const { runInTransaction } = require('../utils/transaction');
 const loanRepository = require('../repositories/loanRepository');
 const equipmentRepository = require('../repositories/equipmentRepository');
 const holidayService = require('./holidayService');
+const warrantyService = require('./warrantyService');
 const { STATUSES } = require('../models/Loan');
 
 function withOverdueFlag(loan) {
@@ -18,12 +19,27 @@ function list(filters = {}) {
   return loanRepository.findAll(filters).map(withOverdueFlag);
 }
 
+function assertWarrantyAllowsLoan(equipment, warranty) {
+  if (!warranty) {
+    throw new AppError(503, 'WARRANTY_UNAVAILABLE', 'Não foi possível verificar a garantia do equipamento agora. Tente novamente em instantes.');
+  }
+  if (warranty.status === 'not_found') {
+    throw new AppError(409, 'WARRANTY_NOT_FOUND', `Garantia do equipamento ${equipment.asset_tag} não encontrada no fornecedor.`);
+  }
+  if (warranty.status === 'expired') {
+    throw new AppError(409, 'WARRANTY_EXPIRED', 'Equipamento sem garantia não pode sair do setor.');
+  }
+}
+
 async function create(data, technicianId) {
   const equipment = equipmentRepository.findById(data.equipment_id);
   if (!equipment) throw new AppError(404, 'NOT_FOUND', 'Equipamento não encontrado.');
   if (equipment.status !== 'available') {
     throw new AppError(409, 'CONFLICT', `Equipamento ${equipment.asset_tag} não está disponível (status: ${equipment.status}).`);
   }
+
+  const warranty = await warrantyService.getWarranty(equipment.serial_number);
+  assertWarrantyAllowsLoan(equipment, warranty);
 
   const today = new Date();
   const { holidays, checked } = await holidayService.getHolidayMap([today.getFullYear(), today.getFullYear() + 1]);
@@ -54,6 +70,7 @@ async function create(data, technicianId) {
     ...withOverdueFlag(loan),
     skipped_holidays: skippedHolidays.map((date) => ({ date, name: holidays.get(date) })),
     holidays_checked: checked,
+    warranty,
   };
 }
 

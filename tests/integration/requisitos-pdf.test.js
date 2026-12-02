@@ -196,7 +196,7 @@ describe('PDF, Etapas 3 e 4: repositório e documentação', () => {
 
   test('toda variável de ambiente do código está documentada no README e no .env.example', () => {
     const exemplo = fs.readFileSync(path.join(RAIZ, '.env.example'), 'utf8');
-    for (const variavel of ['PORT', 'NODE_ENV', 'SESSION_SECRET', 'TOTP_ENCRYPTION_KEY', 'MFA_TTL_MINUTES', 'DATABASE_PATH', 'TZ', 'SEED_ADMIN_PASSWORD', 'SEED_TECH_PASSWORD']) {
+    for (const variavel of ['PORT', 'NODE_ENV', 'SESSION_SECRET', 'TOTP_ENCRYPTION_KEY', 'MFA_TTL_MINUTES', 'DATABASE_PATH', 'TZ', 'SEED_ADMIN_PASSWORD', 'SEED_TECH_PASSWORD', 'WARRANTY_API_URL', 'WARRANTY_API_KEY']) {
       assert.ok(readme.includes(variavel), `README sem ${variavel}`);
       assert.ok(exemplo.includes(variavel), `.env.example sem ${variavel}`);
     }

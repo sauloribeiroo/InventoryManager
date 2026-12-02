@@ -32,6 +32,24 @@ describe('httpClient.fetchJson', () => {
     await assert.rejects(() => fetchJson('https://exemplo.test'), /HTTP 503/);
   });
 
+  test('o erro informa o status HTTP (para diferenciar 404 de falha)', async () => {
+    globalThis.fetch = async () => respostaJson({}, 404);
+    const { fetchJson } = modulo('../../src/utils/httpClient');
+    await assert.rejects(() => fetchJson('https://exemplo.test'), (erro) => erro.status === 404);
+  });
+
+  test('envia os headers informados; sem headers, continua funcionando como antes', async () => {
+    const recebidos = [];
+    globalThis.fetch = async (url, opcoes) => {
+      recebidos.push(opcoes.headers);
+      return respostaJson({});
+    };
+    const { fetchJson } = modulo('../../src/utils/httpClient');
+    await fetchJson('https://exemplo.test', 1000, { 'X-Service-Key': 'abc' });
+    await fetchJson('https://exemplo.test');
+    assert.deepEqual(recebidos, [{ 'X-Service-Key': 'abc' }, {}]);
+  });
+
   test('passa um sinal de timeout para o fetch', async () => {
     let sinal;
     globalThis.fetch = async (url, opcoes) => {

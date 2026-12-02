@@ -1,6 +1,7 @@
 const AppError = require('../utils/AppError');
 const equipmentRepository = require('../repositories/equipmentRepository');
 const exchangeRateService = require('./exchangeRateService');
+const warrantyService = require('./warrantyService');
 const { STATUSES, TYPES } = require('../models/Equipment');
 
 function withValueInBrl(equipment, rate) {
@@ -20,16 +21,25 @@ async function list(filters = {}) {
   }
 
   const items = equipmentRepository.findAll(filters);
-  const rate = await exchangeRateService.getUsdBrlRate();
-  return items.map((item) => withValueInBrl(item, rate));
+  const [rate, garantias] = await Promise.all([
+    exchangeRateService.getUsdBrlRate(),
+    warrantyService.getWarranties(items.map((item) => item.serial_number)),
+  ]);
+  return items.map((item) => ({
+    ...withValueInBrl(item, rate),
+    warranty: garantias.get(item.serial_number) ?? null,
+  }));
 }
 
 async function getById(id) {
   const equipment = equipmentRepository.findById(id);
   if (!equipment) throw new AppError(404, 'NOT_FOUND', 'Equipamento não encontrado.');
 
-  const rate = await exchangeRateService.getUsdBrlRate();
-  return withValueInBrl(equipment, rate);
+  const [rate, warranty] = await Promise.all([
+    exchangeRateService.getUsdBrlRate(),
+    warrantyService.getWarranty(equipment.serial_number),
+  ]);
+  return { ...withValueInBrl(equipment, rate), warranty };
 }
 
 module.exports = { list, getById };
