@@ -19,6 +19,8 @@ function prepararAmbiente(extra = {}) {
     SEED_ADMIN_PASSWORD: SENHAS.admin,
     SEED_TECH_PASSWORD: SENHAS.tecnico,
     TZ: 'America/Sao_Paulo',
+    WARRANTY_API_URL: 'http://warranty.test',
+    WARRANTY_API_KEY: crypto.randomBytes(32).toString('hex'),
     ...extra,
   });
 

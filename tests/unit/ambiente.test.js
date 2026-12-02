@@ -7,6 +7,7 @@ const { RAIZ } = require('../helpers/ambiente');
 
 const CHAVE_BOA = 'ab'.repeat(32);
 const SEGREDO_BOM = 'segredo-de-sessao-com-mais-de-32-caracteres';
+const GARANTIA_BOA = { WARRANTY_API_URL: 'https://warranty.exemplo.test', WARRANTY_API_KEY: 'cd'.repeat(32) };
 
 function carregarEnv(variaveis) {
   const ambiente = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...variaveis };
@@ -45,7 +46,7 @@ describe('config/env: validação das variáveis de ambiente', () => {
   });
 
   test('em produção, SESSION_SECRET curto é recusado', () => {
-    const r = carregarEnv({ NODE_ENV: 'production', SESSION_SECRET: 'curto', TOTP_ENCRYPTION_KEY: CHAVE_BOA });
+    const r = carregarEnv({ NODE_ENV: 'production', SESSION_SECRET: 'curto', TOTP_ENCRYPTION_KEY: CHAVE_BOA, ...GARANTIA_BOA });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /SESSION_SECRET inseguro/);
   });
@@ -55,18 +56,37 @@ describe('config/env: validação das variáveis de ambiente', () => {
       NODE_ENV: 'production',
       SESSION_SECRET: 'troque-por-uma-string-aleatoria-longa',
       TOTP_ENCRYPTION_KEY: CHAVE_BOA,
+      ...GARANTIA_BOA,
     });
     assert.notEqual(r.status, 0);
   });
 
   test('em produção, a chave de zeros do exemplo é recusada', () => {
-    const r = carregarEnv({ NODE_ENV: 'production', SESSION_SECRET: SEGREDO_BOM, TOTP_ENCRYPTION_KEY: '0'.repeat(64) });
+    const r = carregarEnv({ NODE_ENV: 'production', SESSION_SECRET: SEGREDO_BOM, TOTP_ENCRYPTION_KEY: '0'.repeat(64), ...GARANTIA_BOA });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /TOTP_ENCRYPTION_KEY inseguro/);
   });
 
+  test('em produção, sem WARRANTY_API_URL ou WARRANTY_API_KEY o servidor não sobe', () => {
+    for (const ausente of ['WARRANTY_API_URL', 'WARRANTY_API_KEY']) {
+      const variaveis = { NODE_ENV: 'production', SESSION_SECRET: SEGREDO_BOM, TOTP_ENCRYPTION_KEY: CHAVE_BOA, ...GARANTIA_BOA };
+      delete variaveis[ausente];
+      const r = carregarEnv(variaveis);
+      assert.notEqual(r.status, 0, ausente);
+      assert.match(r.stderr, new RegExp(ausente));
+    }
+  });
+
+  test('em produção, a WARRANTY_API_KEY de exemplo ou curta é recusada', () => {
+    for (const chave of ['troque-por-uma-chave-aleatoria-longa', 'curta']) {
+      const r = carregarEnv({ NODE_ENV: 'production', SESSION_SECRET: SEGREDO_BOM, TOTP_ENCRYPTION_KEY: CHAVE_BOA, ...GARANTIA_BOA, WARRANTY_API_KEY: chave });
+      assert.notEqual(r.status, 0, chave);
+      assert.match(r.stderr, /WARRANTY_API_KEY inseguro/);
+    }
+  });
+
   test('em produção, valores fortes são aceitos', () => {
-    const r = carregarEnv({ NODE_ENV: 'production', SESSION_SECRET: SEGREDO_BOM, TOTP_ENCRYPTION_KEY: CHAVE_BOA });
+    const r = carregarEnv({ NODE_ENV: 'production', SESSION_SECRET: SEGREDO_BOM, TOTP_ENCRYPTION_KEY: CHAVE_BOA, ...GARANTIA_BOA });
     assert.equal(r.status, 0, r.stderr);
   });
 });
@@ -80,6 +100,7 @@ describe('seed: senhas vindas do ambiente', () => {
         SystemRoot: process.env.SystemRoot,
         SESSION_SECRET: SEGREDO_BOM,
         TOTP_ENCRYPTION_KEY: CHAVE_BOA,
+        ...GARANTIA_BOA,
         DATABASE_PATH: path.join(os.tmpdir(), `seed-${Date.now()}-${Math.random()}.db`),
         ...variaveis,
       },
