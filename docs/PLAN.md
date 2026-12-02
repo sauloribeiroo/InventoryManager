@@ -160,22 +160,25 @@ Ordem prevista das branches:
 7. Admin cria usuário, reseta o 2FA dele, exclui.
 8. Repetir os passos 2–7 na URL do Render.
 
-## Implementação futura: API de garantia (substituir a AwesomeAPI)
+## AV3: API de garantia (WarrantyAPI)
 
-> Status: **planejado, ainda não iniciado.**
+> Status: **implementada e no ar** em https://warraty-api.onrender.com. A descrição completa está na seção 9 do README.
 
 ### Motivação
-A AwesomeAPI (cotação USD→BRL) só **exibe** um valor a mais e não interfere em nenhuma regra do sistema. Uma API de **garantia do fornecedor** se encaixa melhor no domínio e **muda o resultado de uma operação**: equipamento com garantia vencida não pode ser emprestado.
+A AwesomeAPI (cotação USD→BRL) só **exibe** um valor a mais e não interfere em nenhuma regra do sistema. Uma API de **garantia do fornecedor** se encaixa melhor no domínio e **muda o resultado de uma operação**: equipamento com garantia vencida não pode ser emprestado. Ela também atende ao requisito da AV3 de **dois sistemas próprios integrados**.
 
-APIs reais de garantia (Dell TechDirect, Lenovo, HP, Apple GSX) exigem cadastro e aprovação como parceiro e só funcionam com números de série reais. Por isso a equipe vai **criar a própria API**, simulando o sistema do fornecedor. O PDF permite isso: "integração com outra API externa (que vocês também podem criar)".
+APIs reais de garantia (Dell TechDirect, Lenovo, HP, Apple GSX) exigem cadastro e aprovação como parceiro e só funcionam com números de série reais. Por isso a equipe **criou a própria API**, simulando o sistema do fornecedor.
 
 ### A WarrantyAPI
-Serviço Express mínimo, separado do InventoryManager, com os dados em um arquivo JSON e deploy próprio no Render.
+Serviço Express mínimo, separado do InventoryManager (pasta `warranty-api/`), com os dados em um arquivo JSON e deploy próprio no Render.
 
 | Rota | Retorna |
 |---|---|
+| `GET /health` | se o serviço está no ar (público) |
 | `GET /warranties/:serialNumber` | a garantia de um equipamento (404 se não existir) |
 | `GET /warranties?serials=A,B,C` | várias garantias de uma vez (para a listagem do estoque) |
+
+As rotas `/warranties` exigem o header `X-Service-Key` (`401` sem ele).
 
 ```json
 {
@@ -188,26 +191,30 @@ Serviço Express mínimo, separado do InventoryManager, com os dados em um arqui
 }
 ```
 
-Dados: os 5 números de série do seed, com **pelo menos um com garantia vencida** para a demonstração.
+Dados: os 5 números de série do seed. TI-0004 (monitor LG) e TI-0005 (tablet Samsung) estão com a **garantia vencida**, para a demonstração.
 
 ### Integração no InventoryManager (2 requisições)
 1. **`GET /api/equipment`**: consulta em lote e junta a garantia em cada equipamento (`warranty`).
-2. **`POST /api/loans`**: consulta a garantia antes de emprestar. **Garantia vencida → `409 CONFLICT`** ("equipamento sem garantia não pode sair do setor").
-- Se a WarrantyAPI estiver fora do ar: a listagem mostra a garantia como indisponível, e o empréstimo segue a mesma linha de resiliência das outras integrações (decidir: bloquear por segurança ou permitir com aviso).
+2. **`POST /api/loans`**: consulta a garantia antes de emprestar:
+   - garantia vencida → `409 WARRANTY_EXPIRED` ("Equipamento sem garantia não pode sair do setor.");
+   - número de série sem garantia cadastrada → `409 WARRANTY_NOT_FOUND`;
+   - WarrantyAPI fora do ar ou chave recusada → `503 WARRANTY_UNAVAILABLE`.
+- Se a WarrantyAPI estiver fora do ar, a listagem continua funcionando e mostra a garantia como "Indisponível".
 
-### Mudanças previstas
-- Novo `src/services/warrantyService.js` (no molde do `exchangeRateService.js`: `fetchJson` com timeout, cache e fallback).
-- Nova variável `WARRANTY_API_URL` no `.env.example` e no README.
-- Remover `exchangeRateService.js`. Trocar `value_usd` por `value_brl` guardado no banco (model, seed, front e README).
-- Ajustar `equipmentService`, `loanService`, a tela `inventory.html` (coluna "Garantia") e os exemplos do README e do `docs/requests.http`.
+### O que foi feito
+- Novo `src/services/warrantyService.js` (no molde do `exchangeRateService.js`: `fetchJson` com timeout, cache e pausa após falha, mais o header `X-Service-Key`).
+- Novas variáveis `WARRANTY_API_URL` e `WARRANTY_API_KEY` no `.env.example` e no README, obrigatórias em produção.
+- Ajustes em `equipmentService`, `loanService`, na tela `inventory.html` (coluna "Garantia") e nos exemplos do README e do `docs/requests.http`.
+- **A AwesomeAPI foi mantida** (mudança em relação ao plano inicial, que previa removê-la): já estava implementada, testada e no ar; removê-la mexeria no model, no seed, no front e nos testes sem ganho para nenhum requisito; e com duas integrações externas a demonstração não depende de uma só.
 - A BrasilAPI (feriados) continua.
 
-### Decisões em aberto
-- **Onde fica o código:** pasta `warranty-api/` neste repositório (recomendado: um só repositório para avaliar e um só histórico de commits; o Render aponta o segundo serviço para essa pasta) ou repositório separado.
-- **Autenticação entre os serviços:** sem autenticação (mais simples de explicar) ou uma chave simples só entre os serviços, deixando claro que não é a técnica de autenticação do projeto.
+### Decisões tomadas
+- **Onde fica o código:** pasta `warranty-api/` neste repositório, com deploy separado no Render (Root Directory `warranty-api`). Aprovado pelo professor.
+- **Autenticação entre os serviços:** chave de serviço no header `X-Service-Key`, comparada em tempo constante. Não é a técnica de autenticação do projeto (o 2FA TOTP é para pessoas); entre máquinas não há humano com celular.
+- **WarrantyAPI fora do ar:** o empréstimo é recusado com `503`, porque liberar sem verificar anularia a regra. Aprovado pelo professor.
 
-### Branches sugeridas
-`feat/warranty-api` (o serviço) → `feat/warranty-integration` (consumir no InventoryManager e remover a AwesomeAPI) → `docs/warranty-readme` (README e requests.http). Boa tarefa para outro integrante da equipe.
+### Divisão do trabalho
+WarrantyAPI e deploy (Leonardo) → integração no InventoryManager, branch `feat/warranty-integration` (Saulo) → documentação, branch `docs/warranty-readme` (README, PLAN e requests.http).
 
 ## Implementação futura: refatoração da autenticação para legibilidade
 
