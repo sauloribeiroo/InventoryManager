@@ -6,7 +6,13 @@
 #   node -e "require('otplib').generate({ secret: 'MANUAL_KEY' }).then(console.log)"
 
 @baseUrl = http://localhost:3000
-# @baseUrl = https://<app>.onrender.com
+# @baseUrl = https://inventorymanager-pjpd.onrender.com
+
+# WarrantyAPI (segundo sistema próprio). Em produção, troque pela linha comentada.
+@warrantyUrl = http://localhost:4000
+# @warrantyUrl = https://warraty-api.onrender.com
+# Cole aqui a mesma WARRANTY_API_KEY do .env. NÃO faça commit com a chave real.
+@serviceKey = troque-por-uma-chave-aleatoria-longa
 
 ### Health check (público)
 GET {{baseUrl}}/health
@@ -39,7 +45,7 @@ Content-Type: application/json
 ### Quem está logado e até quando o 2FA vale
 GET {{baseUrl}}/auth/me
 
-### Estoque (com valor em R$ — AwesomeAPI)
+### Estoque (com valor em R$ — AwesomeAPI — e garantia — WarrantyAPI)
 GET {{baseUrl}}/api/equipment
 
 ### Estoque filtrado
@@ -54,7 +60,19 @@ GET {{baseUrl}}/api/loans
 ### Empréstimos ativos
 GET {{baseUrl}}/api/loans?status=active
 
-### Novo empréstimo (prazo em dias úteis, pulando feriados — BrasilAPI)
+### Novo empréstimo do TI-0002, garantia ativa → 201 (prazo pulando feriados — BrasilAPI)
+POST {{baseUrl}}/api/loans
+Content-Type: application/json
+
+{
+  "equipment_id": 2,
+  "borrower_name": "João Lima",
+  "destination_department": "Financeiro",
+  "business_days": 10,
+  "notes": "Auditoria"
+}
+
+### Empréstimo do TI-0004 (monitor LG), garantia vencida → 409 WARRANTY_EXPIRED
 POST {{baseUrl}}/api/loans
 Content-Type: application/json
 
@@ -62,11 +80,10 @@ Content-Type: application/json
   "equipment_id": 4,
   "borrower_name": "João Lima",
   "destination_department": "Financeiro",
-  "business_days": 10,
-  "notes": "Auditoria"
+  "business_days": 5
 }
 
-### Registrar devolução
+### Registrar devolução (use o id devolvido pelo empréstimo acima)
 PATCH {{baseUrl}}/api/loans/4/return
 
 ### Técnico tentando rota de admin → 403
@@ -136,3 +153,37 @@ POST {{baseUrl}}/auth/2fa/verify
 Content-Type: application/json
 
 { "code": "000000" }
+
+#######################################################################
+# WARRANTYAPI (chamada direta, sem passar pelo InventoryManager)
+#######################################################################
+
+### Health check (público) → 200
+GET {{warrantyUrl}}/health
+
+### Garantia de um equipamento: monitor LG → status "expired"
+GET {{warrantyUrl}}/warranties/LG27UQ-90331
+X-Service-Key: {{serviceKey}}
+
+### Garantia de um equipamento: MacBook → status "active" e days_remaining
+GET {{warrantyUrl}}/warranties/C02XK3M9MD6T
+X-Service-Key: {{serviceKey}}
+
+### Várias garantias de uma vez (o que o estoque usa); XYZ-000 vem em not_found
+GET {{warrantyUrl}}/warranties?serials=DL7440-8F2K1,C02XK3M9MD6T,LNV-M90Q-5521,LG27UQ-90331,SMX710-77K2,XYZ-000
+X-Service-Key: {{serviceKey}}
+
+### 401 — sem a chave de serviço
+GET {{warrantyUrl}}/warranties/LG27UQ-90331
+
+### 401 — chave errada
+GET {{warrantyUrl}}/warranties/LG27UQ-90331
+X-Service-Key: chave-errada
+
+### 404 — número de série sem garantia cadastrada
+GET {{warrantyUrl}}/warranties/XYZ-000
+X-Service-Key: {{serviceKey}}
+
+### 400 — número de série com caracteres inválidos
+GET {{warrantyUrl}}/warranties/abc$def
+X-Service-Key: {{serviceKey}}

@@ -2,11 +2,12 @@
 
 API REST para controlar o empréstimo de equipamentos de alto valor (notebooks, desktops, monitores…) de um departamento de TI. O acesso é exclusivo para **técnicos** e **administradores** e protegido por **autenticação em dois fatores com TOTP**: senha + código de 6 dígitos gerado por um app autenticador (Google Authenticator, Microsoft Authenticator, Authy…).
 
-> Projeto de **Técnicas de Integração de Sistemas**. Nasceu na AV2 (Autenticação em Sistemas Integrados) e está sendo estendido no **Projeto Final AV3**: um segundo sistema próprio, a **WarrantyAPI**, passa a decidir se um equipamento pode sair do setor de TI. Veja a [seção 9](#9-nova-versão-av3-warrantyapi).
+> Projeto de **Técnicas de Integração de Sistemas**. Nasceu na AV2 (Autenticação em Sistemas Integrados) e foi estendido no **Projeto Final AV3**: um segundo sistema próprio, a **WarrantyAPI**, decide se um equipamento pode sair do setor de TI. Veja a [seção 9](#9-nova-versão-av3-warrantyapi).
 
-- **Versão no ar:** https://inventorymanager-pjpd.onrender.com
+- **InventoryManager no ar:** https://inventorymanager-pjpd.onrender.com
+- **WarrantyAPI no ar:** https://warraty-api.onrender.com (teste com [`/health`](https://warraty-api.onrender.com/health))
 - **Plano do projeto:** [docs/PLAN.md](docs/PLAN.md)
-- **Nova versão (AV3):** [seção 9](#9-nova-versão-av3-warrantyapi), em desenvolvimento
+- **Nova versão (AV3):** [seção 9](#9-nova-versão-av3-warrantyapi), implementada
 
 ---
 
@@ -43,8 +44,8 @@ Uma senha vazada daria a qualquer pessoa o poder de registrar a saída de um not
 | 3 | Admin | Resetar o 2FA de um técnico que perdeu o celular |
 | 4 | Todos | Primeiro acesso: login com senha → configurar o 2FA lendo o QR Code |
 | 5 | Todos | Acessos seguintes: login com senha → código de 6 dígitos do app |
-| 6 | Technician | Consultar o estoque (com o valor do equipamento convertido para reais) |
-| 7 | Technician | Registrar o empréstimo de um equipamento (a devolução prevista pula feriados) |
+| 6 | Technician | Consultar o estoque (com o valor convertido para reais e a situação da garantia) |
+| 7 | Technician | Registrar o empréstimo de um equipamento com garantia ativa (a devolução prevista pula feriados) |
 | 8 | Technician | Registrar a devolução e consultar o histórico de empréstimos |
 
 ### Tipos de usuário e permissões
@@ -255,6 +256,7 @@ router.use(requireAuth, requireRole('admin')); // senha + 2FA válidos E papel a
 | Subir em produção com chaves de exemplo | Com `NODE_ENV=production`, o servidor **não inicia** se `SESSION_SECRET` for curto ou de exemplo, ou se `TOTP_ENCRYPTION_KEY` for só zeros |
 | Senhas fixas conhecidas no ambiente publicado | Em produção, o seed exige `SEED_ADMIN_PASSWORD` e `SEED_TECH_PASSWORD` (as senhas não ficam no código) |
 | Dois técnicos emprestando o mesmo equipamento ao mesmo tempo | A reserva é um `UPDATE ... WHERE status = 'available'` atômico: só um pedido consegue, o outro recebe `409` |
+| Qualquer um consultar a WarrantyAPI direto | Header `X-Service-Key` obrigatório, conferido em tempo constante (`401` sem chave ou com chave errada). Detalhes na [seção 9](#segurança-entre-os-serviços) |
 
 ---
 
@@ -286,6 +288,18 @@ npm run dev
 ```
 Acesse **http://localhost:3000**.
 
+### Subir também a WarrantyAPI
+O InventoryManager consulta a garantia de cada equipamento na WarrantyAPI. Sem ela, o estoque mostra a garantia como "Indisponível" e os empréstimos são recusados com `503`. Em **outro terminal**:
+```bash
+cd warranty-api
+npm install
+cp .env.example .env
+npm run dev          # http://localhost:4000
+```
+Os dois `.env.example` já vêm com a **mesma chave de exemplo** e com `WARRANTY_API_URL=http://localhost:4000`, então localmente os dois sistemas se conectam sem editar nada. Se trocar a chave, troque nos dois `.env`.
+
+Para conferir: http://localhost:4000/health deve responder `{"status":"ok","service":"WarrantyAPI"}`.
+
 ### Variáveis de ambiente
 | Variável | Obrigatória | Exemplo | Descrição |
 |---|:---:|---|---|
@@ -297,8 +311,18 @@ Acesse **http://localhost:3000**.
 | `DATABASE_PATH` | não | `./data/inventory.db` | Caminho do arquivo SQLite |
 | `SEED_ADMIN_PASSWORD` / `SEED_TECH_PASSWORD` | **em produção** | senha forte | Senhas dos usuários criados pelo `npm run seed` (em desenvolvimento, sem elas valem as padrão abaixo) |
 | `TZ` | recomendada | `America/Sao_Paulo` | Fuso das datas de empréstimo (sem ela, o Render usa UTC) |
+| `WARRANTY_API_URL` | **em produção** | `http://localhost:4000` | Endereço da WarrantyAPI (em produção, `https://warraty-api.onrender.com`) |
+| `WARRANTY_API_KEY` | **em produção** | string aleatória, 32+ caracteres | Chave enviada no header `X-Service-Key`. Precisa ser **igual** à `WARRANTY_API_KEY` da WarrantyAPI |
 
 No Render, defina também `NODE_VERSION=22` (o projeto exige Node 22.13+).
+
+**Variáveis da WarrantyAPI** (`warranty-api/.env`):
+| Variável | Obrigatória | Exemplo | Descrição |
+|---|:---:|---|---|
+| `PORT` | não | `4000` | Porta HTTP |
+| `NODE_ENV` | não | `development` | Em `production`, recusa a chave de exemplo e chaves com menos de 32 caracteres |
+| `WARRANTY_API_KEY` | **sim** | string aleatória, 32+ caracteres | Chave que o InventoryManager precisa enviar |
+| `TZ` | recomendada | `America/Sao_Paulo` | Fuso usado para decidir se a garantia já venceu |
 
 Para gerar valores seguros:
 ```bash
@@ -326,6 +350,8 @@ O seed também cria 5 equipamentos e 3 empréstimos.
 | `npm run seed` | Recria o banco com os dados de exemplo |
 | `npm test` | Roda os testes automatizados (unitários e de integração) |
 
+Os mesmos `npm run dev`, `npm start` e `npm test` existem dentro de `warranty-api/` para a WarrantyAPI.
+
 ---
 
 ## 4. Guia de uso
@@ -349,8 +375,8 @@ O seed também cria 5 equipamentos e 3 empréstimos.
 - **Resetar 2FA:** use quando o técnico perder ou trocar de celular. No próximo login ele lê um novo QR Code.
 
 ### Tela do técnico
-- **Estoque:** todos os equipamentos com status e valor em US$ e R$ (cotação do dia).
-- **Novo empréstimo:** escolha um equipamento disponível, informe o responsável, o setor e o prazo em dias úteis. A data de devolução é calculada pulando fins de semana e feriados nacionais.
+- **Estoque:** todos os equipamentos com status, valor em US$ e R$ (cotação do dia) e a coluna **Garantia**: "Ativa até dd/mm/aaaa", "Vencida em dd/mm/aaaa", "Não encontrada" ou "Indisponível" (WarrantyAPI fora do ar).
+- **Novo empréstimo:** escolha um equipamento disponível, informe o responsável, o setor e o prazo em dias úteis. A data de devolução é calculada pulando fins de semana e feriados nacionais. Equipamentos sem garantia ativa aparecem com "(sem garantia)" no seletor, e o empréstimo deles é recusado.
 - **Devolver:** marca o empréstimo como devolvido e o equipamento volta a ficar disponível.
 - **Histórico:** todos os empréstimos, com datas e status.
 
@@ -388,11 +414,14 @@ Em produção, troque `http://localhost:3000` pelo link do Render.
 | PUT | `/api/users/:id` | admin | Edita uma conta |
 | DELETE | `/api/users/:id` | admin | Exclui uma conta |
 | POST | `/api/users/:id/reset-2fa` | admin | Reseta o 2FA de uma conta |
-| GET | `/api/equipment` | technician | Lista o estoque (com valor em R$) |
-| GET | `/api/equipment/:id` | technician | Detalha um equipamento |
+| GET | `/api/equipment` | technician | Lista o estoque (com valor em R$ e garantia) |
+| GET | `/api/equipment/:id` | technician | Detalha um equipamento (com valor em R$ e garantia) |
 | GET | `/api/loans` | technician | Lista os empréstimos |
-| POST | `/api/loans` | technician | Registra um empréstimo |
+| POST | `/api/loans` | technician | Registra um empréstimo (só com garantia ativa) |
 | PATCH | `/api/loans/:id/return` | technician | Registra a devolução |
+| GET | `/health` | público | Verifica se o serviço está no ar |
+
+Os endpoints da WarrantyAPI estão na [seção 9](#endpoints-da-warrantyapi).
 
 Mais exemplos prontos para o VS Code REST Client em [docs/requests.http](docs/requests.http).
 
@@ -450,10 +479,15 @@ curl -b cookies.txt http://localhost:3000/auth/me
 # Técnico: estoque
 curl -b cookies.txt http://localhost:3000/api/equipment
 
-# Técnico: registrar empréstimo
+# Técnico: registrar empréstimo (TI-0002, MacBook, garantia ativa → 201)
 curl -b cookies.txt -X POST http://localhost:3000/api/loans \
   -H "Content-Type: application/json" \
-  -d '{"equipment_id":4,"borrower_name":"João Lima","destination_department":"Financeiro","business_days":5,"notes":"Auditoria"}'
+  -d '{"equipment_id":2,"borrower_name":"João Lima","destination_department":"Financeiro","business_days":5,"notes":"Auditoria"}'
+
+# Técnico: empréstimo do TI-0004 (monitor LG, garantia vencida → 409 WARRANTY_EXPIRED)
+curl -i -b cookies.txt -X POST http://localhost:3000/api/loans \
+  -H "Content-Type: application/json" \
+  -d '{"equipment_id":4,"borrower_name":"João Lima","destination_department":"Financeiro","business_days":5}'
 
 # Técnico: registrar devolução
 curl -b cookies.txt -X PATCH http://localhost:3000/api/loans/4/return
@@ -486,8 +520,11 @@ Todos os erros seguem o formato `{ "error": { "code": "...", "message": "..." } 
 | Corpo inválido (ex.: código com 5 dígitos) | **400** | `{"error":{"code":"VALIDATION_ERROR","message":"code deve ter 6 dígitos."}}` |
 | Recurso inexistente | **404** | `{"error":{"code":"NOT_FOUND","message":"Equipamento não encontrado."}}` |
 | Equipamento já emprestado / e-mail já cadastrado | **409** | `{"error":{"code":"CONFLICT","message":"..."}}` |
+| Empréstimo de equipamento com garantia vencida | **409** | `{"error":{"code":"WARRANTY_EXPIRED","message":"Equipamento sem garantia não pode sair do setor."}}` |
+| Empréstimo de equipamento sem registro na WarrantyAPI | **409** | `{"error":{"code":"WARRANTY_NOT_FOUND","message":"Garantia do equipamento TI-0002 não encontrada no fornecedor."}}` |
 | 5 códigos errados seguidos | **423** | `{"error":{"code":"ACCOUNT_LOCKED","message":"Conta bloqueada por excesso de tentativas. Tente em 15 minutos."}}` |
 | Muitas requisições ao login/2FA | **429** | `{"error":{"code":"TOO_MANY_REQUESTS","message":"Muitas tentativas. Aguarde e tente novamente."}}` |
+| Empréstimo com a WarrantyAPI fora do ar ou chave recusada | **503** | `{"error":{"code":"WARRANTY_UNAVAILABLE","message":"Não foi possível verificar a garantia do equipamento agora. Tente novamente em instantes."}}` |
 
 ```bash
 # Exemplo: 401 sem sessão
@@ -508,7 +545,9 @@ A API consulta duas APIs públicas (sem chave) e **combina** as respostas com os
 | 1 | **AwesomeAPI** (cotação) | `GET https://economia.awesomeapi.com.br/json/last/USD-BRL` | `GET /api/equipment` | O `value_usd` de cada equipamento é multiplicado pela cotação do dia → `value_brl` |
 | 2 | **BrasilAPI** (feriados) | `GET https://brasilapi.com.br/api/feriados/v1/{ano}` | `POST /api/loans` | O prazo em dias úteis é contado pulando fins de semana e feriados nacionais → `expected_return_date` |
 
-Exemplo de equipamento combinado com a cotação:
+Além delas, o InventoryManager consulta a **WarrantyAPI**, o segundo sistema próprio da equipe, que decide se o empréstimo pode seguir. Ela está descrita na [seção 9](#9-nova-versão-av3-warrantyapi).
+
+Exemplo de equipamento combinado com a cotação (AwesomeAPI) e com a garantia (WarrantyAPI):
 ```json
 {
   "id": 1,
@@ -522,7 +561,16 @@ Exemplo de equipamento combinado com a cotação:
   "location": "Almoxarifado TI - Sala 102",
   "created_at": "2026-10-20 01:24:00",
   "value_brl": 9324.37,
-  "exchange_rate": { "source": "AwesomeAPI", "usd_brl": 5.0402, "quoted_at": "2026-10-19 19:30:06", "stale": false }
+  "exchange_rate": { "source": "AwesomeAPI", "usd_brl": 5.0402, "quoted_at": "2026-10-19 19:30:06", "stale": false },
+  "warranty": {
+    "serial_number": "DL7440-8F2K1",
+    "status": "active",
+    "warranty_end": "2027-03-10",
+    "purchase_date": "2024-03-10",
+    "supplier": "Dell Brasil",
+    "support_level": "ProSupport Next Business Day",
+    "source": "WarrantyAPI"
+  }
 }
 ```
 
@@ -544,25 +592,30 @@ Exemplo de empréstimo registrado em 19/10/2026 com prazo de 10 dias úteis: o 1
   "technician_name": "Ana Souza",
   "is_overdue": false,
   "skipped_holidays": [{ "date": "2026-11-02", "name": "Finados" }],
-  "holidays_checked": true
+  "holidays_checked": true,
+  "warranty": { "serial_number": "C02XK3M9MD6T", "status": "active", "warranty_end": "2027-02-18", "...": "..." }
 }
 ```
 
 **Resiliência:** as chamadas usam `fetch` com timeout de 5 s ([httpClient.js](src/utils/httpClient.js)) e cache em memória (cotação por 10 min; feriados por ano). Se uma API externa estiver fora do ar, nada quebra:
 - cotação: usa a última conhecida com `"stale": true` (ou `value_brl: null` se nunca houve uma);
-- feriados: o prazo é contado só pulando fins de semana e a resposta traz `"holidays_checked": false`.
+- feriados: o prazo é contado só pulando fins de semana e a resposta traz `"holidays_checked": false`;
+- garantia: o estoque continua funcionando com `"warranty": null` ("Indisponível" na tela), mas o **empréstimo é recusado com `503`**, porque liberar sem verificar anularia a regra da garantia.
 
-Depois de uma falha, a API não tenta de novo por 30 s, para não atrasar cada requisição enquanto a API externa está fora do ar.
+Depois de uma falha, a API não tenta de novo por 30 s, para não atrasar cada requisição enquanto o serviço está fora do ar. A garantia fica em cache por 5 min.
 
-Arquivos: [exchangeRateService.js](src/services/exchangeRateService.js), [holidayService.js](src/services/holidayService.js), e a combinação em [equipmentService.js](src/services/equipmentService.js) e [loanService.js](src/services/loanService.js).
+Arquivos: [exchangeRateService.js](src/services/exchangeRateService.js), [holidayService.js](src/services/holidayService.js), [warrantyService.js](src/services/warrantyService.js), e a combinação em [equipmentService.js](src/services/equipmentService.js) e [loanService.js](src/services/loanService.js).
 
 ---
 
 ## 7. Deploy
 
-O projeto roda no **Render** (plano gratuito).
+Os dois sistemas rodam no **Render** (plano gratuito), como serviços separados do mesmo repositório.
 
-**Versão no ar:** https://inventorymanager-pjpd.onrender.com
+| Serviço | Endereço | Pasta (Root Directory) |
+|---|---|---|
+| InventoryManager | https://inventorymanager-pjpd.onrender.com | raiz do repositório |
+| WarrantyAPI | https://warraty-api.onrender.com | `warranty-api` |
 
 ### Como fazer o deploy
 1. Crie uma conta em [render.com](https://render.com).
@@ -586,16 +639,47 @@ O projeto roda no **Render** (plano gratuito).
 | `SEED_TECH_PASSWORD` | senha dos técnicos |
 | `MFA_TTL_MINUTES` | `30` |
 | `TZ` | `America/Sao_Paulo` |
+| `WARRANTY_API_URL` | `https://warraty-api.onrender.com` |
+| `WARRANTY_API_KEY` | a mesma chave configurada na WarrantyAPI |
 
 5. **Create Web Service** e aguarde o build. Quando o log mostrar `InventoryManager rodando`, o site está no ar.
 6. Teste `GET /health` e faça um login completo.
 
-> No plano gratuito o disco é efêmero: o banco SQLite é recriado pelo seed a cada deploy ou reinício. Os 2FA configurados se perdem nesse momento, o que é aceitável para a demonstração. O serviço também "dorme" após inatividade, então a primeira requisição pode levar cerca de 50 s.
+Em produção, o InventoryManager **não inicia** sem `WARRANTY_API_URL` e `WARRANTY_API_KEY`, ou com a chave de exemplo. Se o deploy falhar, o Render mantém a versão anterior no ar: confira em **Events** e **Logs**.
+
+### Deploy da WarrantyAPI
+Faça o deploy dela **antes** do InventoryManager, para já ter a URL e a chave.
+1. **New → Web Service**, com o mesmo repositório.
+2. Configure:
+   - **Runtime:** Node
+   - **Branch:** `main`
+   - **Root Directory:** `warranty-api`
+   - **Build Command:** `npm install`
+   - **Start Command:** `npm start`
+3. Em **Environment**:
+
+| Variável | Valor |
+|---|---|
+| `NODE_ENV` | `production` |
+| `NODE_VERSION` | `22` |
+| `WARRANTY_API_KEY` | string aleatória de 32+ caracteres (gere com o comando da [seção 3](#variáveis-de-ambiente)) |
+| `TZ` | `America/Sao_Paulo` |
+
+4. Quando o log mostrar `WarrantyAPI rodando`, copie o endereço exibido embaixo do nome do serviço. O Render pode acrescentar um sufixo ao nome; use exatamente o endereço do painel.
+5. Teste: `/health` responde `200` e `/warranties/LG27UQ-90331` sem chave responde `401`.
+6. Coloque esse endereço em `WARRANTY_API_URL` e a mesma chave em `WARRANTY_API_KEY` no InventoryManager.
+
+A chave fica **só no painel do Render**, nunca no repositório.
+
+> No plano gratuito o disco é efêmero: o banco SQLite é recriado pelo seed a cada deploy ou reinício. Os 2FA configurados se perdem nesse momento, o que é aceitável para a demonstração. Os serviços também "dormem" após inatividade, e a primeira requisição pode levar cerca de 50 s.
+>
+> **Antes de uma demonstração**, abra https://warraty-api.onrender.com/health e https://inventorymanager-pjpd.onrender.com/health. Se a WarrantyAPI estiver dormindo, a consulta da garantia passa dos 5 s de timeout e o primeiro empréstimo é recusado com `503`.
 
 ### Como testar online
 1. Abra o link acima e entre com um usuário do [seed](#usuários-de-exemplo-seed). No ambiente publicado, as senhas são as definidas em `SEED_ADMIN_PASSWORD` e `SEED_TECH_PASSWORD`, informadas na entrega do trabalho.
 2. Configure o 2FA com o celular e explore a tela correspondente ao papel.
-3. Ou use os exemplos de `curl` da seção 5 trocando `http://localhost:3000` pelo link do Render.
+3. Como técnico, veja a coluna **Garantia**: TI-0004 (monitor LG) e TI-0005 aparecem vencidos. Tente emprestar o TI-0004 (recusado com `409`) e depois um equipamento com garantia ativa (`201`).
+4. Ou use os exemplos de `curl` da seção 5 trocando `http://localhost:3000` pelo link do Render.
 
 ---
 
@@ -616,7 +700,7 @@ InventoryManager/
 │   ├── models/          # definição das tabelas (User, Equipment, Loan)
 │   ├── repositories/    # queries SQL
 │   ├── routes/          # endpoints → controllers
-│   ├── services/        # regras de negócio (auth, TOTP, usuários, estoque, empréstimos, APIs externas)
+│   ├── services/        # regras de negócio (auth, TOTP, usuários, estoque, empréstimos, APIs externas, WarrantyAPI)
 │   ├── utils/           # AppError, criptografia, hash de senha, datas
 │   ├── seed.js          # dados iniciais
 │   ├── app.js           # configuração do Express
@@ -629,9 +713,24 @@ InventoryManager/
 │   ├── inventory.html   # estoque e empréstimos
 │   └── js/              # um script por página + api.js (helpers compartilhados)
 ├── tests/               # testes automatizados (unitários e de integração), rodam com npm test
+├── warranty-api/        # WarrantyAPI: segundo sistema próprio, com package.json e deploy próprios
+│   ├── data/
+│   │   └── warranties.json   # garantias dos 5 equipamentos do seed
+│   ├── src/
+│   │   ├── config/      # variáveis de ambiente (chave de serviço)
+│   │   ├── middlewares/ # chave de serviço (X-Service-Key), rate limit, erros
+│   │   ├── repositories/# leitura do warranties.json
+│   │   ├── routes/      # /warranties e /warranties/:serialNumber
+│   │   ├── services/    # status (ativa/vencida) e dias restantes, calculados na hora
+│   │   ├── utils/       # AppError
+│   │   ├── app.js       # Express + /health
+│   │   └── server.js
+│   ├── tests/           # testes da WarrantyAPI (npm test dentro da pasta)
+│   └── .env.example
 ├── docs/
 │   ├── PLAN.md          # plano do projeto
 │   ├── auth-flow.md     # diagramas do fluxo de autenticação
+│   ├── InventoryManager_AV3_Nova_Versao.pdf  # apresentação do escopo da AV3
 │   └── requests.http    # exemplos de todas as requisições (REST Client)
 ├── .env.example
 ├── package.json
@@ -642,47 +741,88 @@ InventoryManager/
 
 ## 9. Nova versão (AV3): WarrantyAPI
 
-> **Status: em desenvolvimento.** As seções 1 a 8 descrevem o sistema que já está no ar. Esta seção descreve o que será entregue no Projeto Final AV3, de 30/11 a 03/12.
+> **Status: implementada e no ar.** A WarrantyAPI roda em https://warraty-api.onrender.com e o InventoryManager publicado já consulta a garantia no estoque e no empréstimo.
 >
 > Documento de apresentação do escopo: [docs/InventoryManager_AV3_Nova_Versao.pdf](docs/InventoryManager_AV3_Nova_Versao.pdf)
 
 ### Por que uma nova versão
-O Projeto Final AV3 exige **no mínimo dois sistemas próprios integrados**, e hoje existe um só. A nova versão resolve essa lacuna sem descartar nada do que já funciona:
+O Projeto Final AV3 exige **no mínimo dois sistemas próprios integrados**, e a AV2 tinha um só. A nova versão resolveu essa lacuna sem descartar nada do que já funcionava:
 
-| Requisito | Mínimo | Hoje | Situação |
+| Requisito | Mínimo | AV2 | AV3 |
 |---|:---:|:---:|---|
-| Sistemas próprios integrados | 2 | 1 | Falta 1: a **WarrantyAPI** |
-| Integração com sistema externo | 1 | 2 | Já atende (BrasilAPI e AwesomeAPI) |
+| Sistemas próprios integrados | 2 | 1 | 2: InventoryManager + **WarrantyAPI** |
+| Integração com sistema externo | 1 | 2 | 2: BrasilAPI e AwesomeAPI |
 
 ### O que é a garantia
 Todo equipamento comprado vem com uma garantia do fabricante ou fornecedor (por exemplo, Dell ou Lenovo), válida até uma data. Nesse período, o fornecedor conserta ou troca o equipamento sem custo. Um equipamento caro emprestado **sem garantia** é um risco: se quebrar fora do setor de TI, o prejuízo é da empresa.
 
 **Nova regra de negócio:** equipamento com garantia vencida **não pode ser emprestado**.
 
-As APIs reais de garantia (Dell TechDirect, Lenovo, HP, Apple GSX) exigem cadastro como parceiro aprovado e números de série reais. Por isso a equipe vai criar a **WarrantyAPI**, um serviço próprio que simula o sistema de garantia do fornecedor. Ela é o segundo sistema próprio da solução.
+As APIs reais de garantia (Dell TechDirect, Lenovo, HP, Apple GSX) exigem cadastro como parceiro aprovado e números de série reais. Por isso a equipe criou a **WarrantyAPI**, um serviço próprio que simula o sistema de garantia do fornecedor. Ela é o segundo sistema próprio da solução.
 
 ### A WarrantyAPI
-- Serviço **Node.js + Express** separado do InventoryManager, com **deploy próprio no Render**.
-- Dados em um arquivo JSON, com um registro por número de série: os 5 equipamentos do seed, sendo pelo menos 1 com garantia vencida para a demonstração.
+- Serviço **Node.js + Express** separado do InventoryManager, na pasta [`warranty-api/`](warranty-api), com `package.json`, testes e **deploy próprios no Render**.
+- Dados em [`warranty-api/data/warranties.json`](warranty-api/data/warranties.json), com um registro por número de série dos 5 equipamentos do seed.
+- O `status` (`active` ou `expired`) e os `days_remaining` são **calculados na hora** a partir de `warranty_end`, então uma garantia vence sozinha quando a data passa.
 - Erros no mesmo formato do InventoryManager: `{ "error": { "code", "message" } }`.
 
-Exemplo de registro:
+| Patrimônio | Equipamento | Número de série | Garantia até | Situação |
+|---|---|---|---|---|
+| TI-0001 | Dell Latitude 7440 | `DL7440-8F2K1` | 10/03/2027 | ativa |
+| TI-0002 | Apple MacBook Pro 14 M3 | `C02XK3M9MD6T` | 18/02/2027 | ativa |
+| TI-0003 | Lenovo ThinkCentre M90q | `LNV-M90Q-5521` | 05/06/2027 | ativa |
+| TI-0004 | LG UltraFine 27UQ850 | `LG27UQ-90331` | 15/08/2025 | **vencida** (usada na demonstração) |
+| TI-0005 | Samsung Galaxy Tab S9 | `SMX710-77K2` | 20/11/2025 | **vencida** |
+
+### Endpoints da WarrantyAPI
+| Método | Rota | Chave | Retorna |
+|---|---|:---:|---|
+| GET | `/health` | não | `{"status":"ok","service":"WarrantyAPI"}` |
+| GET | `/warranties/:serialNumber` | sim | A garantia de um equipamento (`404` se não existir) |
+| GET | `/warranties?serials=A,B,C` | sim | Várias garantias de uma vez, para a listagem do estoque (até 50) |
+
+```bash
+# Público: o serviço está no ar?
+curl https://warraty-api.onrender.com/health
+
+# Sem chave → 401
+curl -i https://warraty-api.onrender.com/warranties/LG27UQ-90331
+
+# Com a chave (substitua SUA_CHAVE; ela fica só no .env e no painel do Render)
+curl -H "X-Service-Key: SUA_CHAVE" https://warraty-api.onrender.com/warranties/LG27UQ-90331
+curl -H "X-Service-Key: SUA_CHAVE" "https://warraty-api.onrender.com/warranties?serials=DL7440-8F2K1,LG27UQ-90331,XYZ-000"
+```
+
+Consulta individual:
 ```json
 {
-  "serial_number": "DL7440-8F2K1",
-  "supplier": "Dell Brasil",
-  "purchase_date": "2024-03-10",
-  "warranty_end": "2027-03-10",
-  "support_level": "ProSupport Next Business Day",
-  "status": "active"
+  "serial_number": "LG27UQ-90331",
+  "supplier": "LG Electronics Brasil",
+  "purchase_date": "2023-08-15",
+  "warranty_end": "2025-08-15",
+  "support_level": "Garantia padrão do fabricante",
+  "status": "expired",
+  "days_remaining": 0
 }
 ```
 
-| Método | Rota | Retorna |
+Consulta em lote:
+```json
+{
+  "warranties": [
+    { "serial_number": "DL7440-8F2K1", "warranty_end": "2027-03-10", "status": "active", "days_remaining": 98, "...": "..." },
+    { "serial_number": "LG27UQ-90331", "warranty_end": "2025-08-15", "status": "expired", "days_remaining": 0, "...": "..." }
+  ],
+  "not_found": ["XYZ-000"]
+}
+```
+
+| Situação | Status | `code` |
 |---|---|---|
-| GET | `/warranties/:serialNumber` | A garantia de um equipamento (`404` se não existir) |
-| GET | `/warranties?serials=A,B,C` | Várias garantias de uma vez, para a listagem do estoque |
-| GET | `/health` | Verifica se o serviço está no ar |
+| Sem `X-Service-Key` ou chave errada | **401** | `UNAUTHORIZED` |
+| Número de série com caracteres inválidos ou `?serials` vazio | **400** | `VALIDATION_ERROR` |
+| Número de série sem garantia cadastrada | **404** | `NOT_FOUND` |
+| Mais de 120 requisições por minuto | **429** | `TOO_MANY_REQUESTS` |
 
 ### Segurança entre os serviços
 | Camada | Proteção |
@@ -703,8 +843,8 @@ flowchart LR
     B[Navegador<br/>técnico ou admin] -- "HTTPS + sessão 2FA" --> IM
 
     subgraph Proprios[Sistemas próprios]
-        IM[InventoryManager<br/>já existe]
-        WA[WarrantyAPI<br/>nova]
+        IM[InventoryManager<br/>inventorymanager-pjpd.onrender.com]
+        WA[WarrantyAPI<br/>warraty-api.onrender.com]
     end
 
     subgraph Externos[APIs externas]
@@ -726,23 +866,25 @@ O usuário continua usando só o InventoryManager. **Quem chama a WarrantyAPI é
 Navegador → InventoryManager → WarrantyAPI  (garantias em lote, com a chave)
                              → AwesomeAPI   (cotação)
           ← lista com o valor em R$ e a situação da garantia:
-            "ativa até dd/mm/aaaa" | "vencida" | "indisponível"
+            "ativa até dd/mm/aaaa" | "vencida em dd/mm/aaaa" | "não encontrada" | "indisponível"
 ```
+As duas consultas rodam **em paralelo**, e a WarrantyAPI recebe **uma única requisição em lote** com os números de série de todos os equipamentos.
 
 **Fluxo 2: registrar um empréstimo** (`POST /api/loans`), o fluxo principal
 
 ```mermaid
 flowchart TD
-    A[1. Técnico envia POST /api/loans] --> B[2. Confere sessão, 2FA e papel]
+    A[1. Técnico envia POST /api/loans] --> B[2. Confere sessão, 2FA, papel<br/>e se o equipamento está disponível]
     B --> C{3. Consulta a WarrantyAPI<br/>com X-Service-Key}
     C -- vencida --> E[409 WARRANTY_EXPIRED]
-    C -- sem resposta em 5 s --> F[503 não dá para verificar]
+    C -- sem registro --> N[409 WARRANTY_NOT_FOUND]
+    C -- fora do ar, 5 s sem resposta<br/>ou chave recusada --> F[503 WARRANTY_UNAVAILABLE]
     C -- ativa --> D[4. BrasilAPI: data de devolução<br/>pulando fins de semana e feriados]
     D --> G[5. Reserva atômica do equipamento]
     G --> H[201 Empréstimo registrado]
 ```
 
-Os passos 1, 2, 4 e 5 já existem. O passo 3 é o único novo: **a WarrantyAPI decide se o empréstimo segue**. A garantia é consultada **antes** da reserva, então um pedido recusado não deixa o equipamento preso como emprestado.
+Os passos 1, 2, 4 e 5 já existiam na AV2. O passo 3 é o novo: **a WarrantyAPI decide se o empréstimo segue**. A garantia é consultada **antes** da reserva, então um pedido recusado não deixa o equipamento preso como emprestado. Ela também é consultada **antes** dos feriados, então um pedido recusado nem chega a chamar a BrasilAPI.
 
 Resposta quando a garantia está vencida:
 ```json
@@ -754,17 +896,29 @@ Resposta quando a garantia está vencida:
 }
 ```
 
-### Mudanças previstas no InventoryManager
+### O que mudou no InventoryManager
 | Arquivo / rota | Mudança |
 |---|---|
-| `src/services/warrantyService.js` | **Novo.** Chama a WarrantyAPI com timeout de 5 s, cache e fallback, no mesmo molde do `exchangeRateService.js` |
-| `GET /api/equipment` | Junta a garantia de cada equipamento (consulta em lote) |
-| `POST /api/loans` | Consulta a garantia antes de reservar; vencida → `409`, sem resposta → `503` |
-| `public/inventory.html` | Nova coluna "Garantia": ativa até dd/mm/aaaa, vencida ou indisponível |
+| [src/services/warrantyService.js](src/services/warrantyService.js) | **Novo.** Chama a WarrantyAPI com o header `X-Service-Key`, timeout de 5 s, cache de 5 min e pausa de 30 s após falha, no mesmo molde do `exchangeRateService.js`. Valida o formato da resposta antes de usá-la |
+| [src/utils/httpClient.js](src/utils/httpClient.js) | `fetchJson` aceita headers e informa o status HTTP no erro (para diferenciar `404` de falha) |
+| [src/config/env.js](src/config/env.js) | `WARRANTY_API_URL` e `WARRANTY_API_KEY`, obrigatórias em produção |
+| `GET /api/equipment` | Junta a garantia de cada equipamento (consulta em lote, em paralelo com a cotação) |
+| `POST /api/loans` | Consulta a garantia antes de reservar: vencida ou sem registro → `409`, sem resposta → `503` |
+| `public/inventory.html` | Nova coluna "Garantia" e o aviso "(sem garantia)" no seletor do empréstimo |
 | `.env.example` | Novas variáveis `WARRANTY_API_URL` e `WARRANTY_API_KEY` |
-| BrasilAPI e AwesomeAPI | Continuam como estão |
+| `tests/` | Testes do serviço, do estoque e da regra do empréstimo com uma WarrantyAPI simulada (que também confere a chave) |
+| BrasilAPI e AwesomeAPI | Continuam como estavam |
 
-### Requisitos da AV3 atendidos pela nova versão
+**Regra do empréstimo**, em [loanService.js](src/services/loanService.js):
+```js
+function assertWarrantyAllowsLoan(equipment, warranty) {
+  if (!warranty) throw new AppError(503, 'WARRANTY_UNAVAILABLE', '...');        // não deu para verificar
+  if (warranty.status === 'not_found') throw new AppError(409, 'WARRANTY_NOT_FOUND', '...');
+  if (warranty.status === 'expired') throw new AppError(409, 'WARRANTY_EXPIRED', 'Equipamento sem garantia não pode sair do setor.');
+}
+```
+
+### Requisitos da AV3 atendidos
 | Requisito | Como a nova versão atende |
 |---|---|
 | 2 sistemas próprios integrados | InventoryManager + WarrantyAPI, com deploy separado |
@@ -776,18 +930,18 @@ Resposta quando a garantia está vencida:
 | Integração efetiva | A garantia muda o resultado do empréstimo: vencida, ele é recusado com `409` |
 
 ### Decisões
-**Decidido: manter a AwesomeAPI.** O plano original ([docs/PLAN.md](docs/PLAN.md)) previa removê-la quando a WarrantyAPI entrasse. A equipe decidiu mantê-la porque:
+**Manter a AwesomeAPI.** O plano original ([docs/PLAN.md](docs/PLAN.md)) previa removê-la quando a WarrantyAPI entrasse. A equipe decidiu mantê-la porque:
 - já está implementada, testada e no ar;
 - removê-la exigiria mudar o model (`value_usd` → `value_brl`), o seed, o front, os testes e o README, sem ganho para nenhum requisito;
 - com duas integrações externas, se uma estiver fora do ar na demonstração, a outra ainda demonstra o requisito;
 - agora quem muda a regra de negócio é a WarrantyAPI, e o valor em reais ainda ajuda a dimensionar o risco de emprestar sem garantia.
 
-**A confirmar com o professor:**
+**Aprovado pelo professor:**
 
-| Ponto | Proposta da equipe | Motivo | Alternativa |
-|---|---|---|---|
-| Onde fica o código da WarrantyAPI | Pasta `warranty-api/` neste repositório, com deploy separado no Render | Um só repositório para avaliar e um só histórico de commits | Repositório separado |
-| WarrantyAPI fora do ar | Recusar o empréstimo com `503` | Liberar sem verificar anularia a regra da garantia | Permitir com um aviso |
+| Ponto | Decisão | Motivo |
+|---|---|---|
+| Onde fica o código da WarrantyAPI | Pasta `warranty-api/` neste repositório, com deploy separado no Render | Um só repositório para avaliar e um só histórico de commits |
+| WarrantyAPI fora do ar | Recusar o empréstimo com `503` | Liberar sem verificar anularia a regra da garantia |
 
 ### Possível evolução (opcional)
 Se houver tempo, um **webhook no sentido contrário**: a WarrantyAPI avisa o InventoryManager (`POST /integrations/warranty-events`, assinado com HMAC) sobre recall ou garantia vencida, e o equipamento passa para `maintenance`. Não faz parte do escopo mínimo da AV3.
@@ -798,5 +952,5 @@ Se houver tempo, um **webhook no sentido contrário**: a WarrantyAPI avisa o Inv
 
 | Integrante | Matrícula | Principais contribuições |
 |---|---|---|
-| Saulo Ribeiro |2512851 | Estrutura do projeto e modelos; fluxo de autenticação (login, TOTP, QR Code, anti-replay, bloqueio de conta, rate limiting); gerenciamento de usuários; estoque e empréstimos; integração com AwesomeAPI e BrasilAPI; telas do front-end; README e diagramas |
-| Leonardo Monteiro |2426033 | Revisão do código e correção de falhas: empréstimo duplicado em pedidos simultâneos, resiliência às APIs externas fora do ar, erros 500 (corpo vazio, corpo grande, conta apagada no meio do login), tempo de resposta do login, validação das chaves em produção e senhas do seed; deploy e atualização do README |
+| Saulo Ribeiro |2512851 | **AV2:** estrutura do projeto e modelos; fluxo de autenticação (login, TOTP, QR Code, anti-replay, bloqueio de conta, rate limiting); gerenciamento de usuários; estoque e empréstimos; integração com AwesomeAPI e BrasilAPI; telas do front-end; README e diagramas.<br>**AV3:** integração do InventoryManager com a WarrantyAPI (serviço com chave, cache e timeout; garantia no estoque; bloqueio do empréstimo sem garantia; coluna Garantia na tela; testes); documentação da nova versão |
+| Leonardo Monteiro |2426033 | **AV2:** revisão do código e correção de falhas: empréstimo duplicado em pedidos simultâneos, resiliência às APIs externas fora do ar, erros 500 (corpo vazio, corpo grande, conta apagada no meio do login), tempo de resposta do login, validação das chaves em produção e senhas do seed; deploy e atualização do README.<br>**AV3:** escopo da nova versão (documento de apresentação e seção 9 do README); WarrantyAPI (dados, rotas, chave de serviço, rate limit e testes); deploy dos dois serviços no Render |
