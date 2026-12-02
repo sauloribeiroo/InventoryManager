@@ -1,0 +1,37 @@
+[
+  {
+    "serial_number": "DL7440-8F2K1",
+    "supplier": "Dell Brasil",
+    "purchase_date": "2024-03-10",
+    "warranty_end": "2027-03-10",
+    "support_level": "ProSupport Next Business Day"
+  },
+  {
+    "serial_number": "C02XK3M9MD6T",
+    "supplier": "Apple Brasil",
+    "purchase_date": "2025-02-18",
+    "warranty_end": "2027-02-18",
+    "support_level": "AppleCare for Enterprise"
+  },
+  {
+    "serial_number": "LNV-M90Q-5521",
+    "supplier": "Lenovo Brasil",
+    "purchase_date": "2023-06-05",
+    "warranty_end": "2027-06-05",
+    "support_level": "Premier Support"
+  },
+  {
+    "serial_number": "LG27UQ-90331",
+    "supplier": "LG Electronics Brasil",
+    "purchase_date": "2023-08-15",
+    "warranty_end": "2025-08-15",
+    "support_level": "Garantia padrão do fabricante"
+  },
+  {
+    "serial_number": "SMX710-77K2",
+    "supplier": "Samsung Brasil",
+    "purchase_date": "2024-11-20",
+    "warranty_end": "2025-11-20",
+    "support_level": "Garantia padrão do fabricante"
+  }
+]
