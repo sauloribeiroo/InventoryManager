@@ -1,7 +1,6 @@
 const app = require('./app');
+const env = require('./config/env');
 
-const port = Number(process.env.PORT) || 4000;
-
-app.listen(port, () => {
-  console.log(`WarrantyAPI rodando em http://localhost:${port}`);
+app.listen(env.port, () => {
+  console.log(`WarrantyAPI rodando em http://localhost:${env.port}`);
 });
