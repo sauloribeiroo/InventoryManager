@@ -11,6 +11,41 @@ API REST para controlar o empréstimo de equipamentos de alto valor (notebooks, 
 
 ---
 
+## Resumo para avaliação (Projeto Final AV3)
+
+**O que é:** uma solução com **dois sistemas próprios** que se comunicam. O **InventoryManager** controla o empréstimo de equipamentos de TI, com login por senha + 2FA (TOTP). A **WarrantyAPI** informa a garantia de cada equipamento. Antes de cada empréstimo, o InventoryManager consulta a WarrantyAPI: **equipamento com garantia vencida não sai do setor**. O sistema também usa duas **APIs externas**: a BrasilAPI (feriados, para a data de devolução) e a AwesomeAPI (cotação do dólar, para o valor em reais).
+
+```mermaid
+flowchart LR
+    B[Navegador] -- "HTTPS + senha + 2FA" --> IM[InventoryManager<br/>sistema próprio 1]
+    IM -- "REST + X-Service-Key" --> WA[WarrantyAPI<br/>sistema próprio 2]
+    IM -- REST --> BR[BrasilAPI<br/>externa]
+    IM -- REST --> AW[AwesomeAPI<br/>externa]
+```
+
+| Requisito do enunciado | Como foi atendido | Detalhes |
+|---|---|---|
+| 2 sistemas próprios integrados | InventoryManager + WarrantyAPI, com código, testes e deploy separados | [Seção 9](#9-nova-versão-av3-warrantyapi) |
+| 1 sistema externo | BrasilAPI e AwesomeAPI | [Seção 6](#6-integração-com-apis-externas) |
+| Padrão de comunicação adequado | REST + JSON sobre HTTPS, síncrono: o empréstimo precisa da resposta na hora | [Seção 9](#segurança-entre-os-serviços) |
+| Troca de dados consistente e segura | Chave de serviço (`X-Service-Key`) comparada em tempo constante, HTTPS, validação da resposta, timeout de 5 s, cache e `503` quando não dá para verificar | [Seção 9](#segurança-entre-os-serviços) |
+| Autenticação e controle de acesso | Senha (bcrypt) + 2FA TOTP obrigatório, sessão por estágios, papéis `admin`/`technician` (`403`), rate limit e bloqueio de conta | [Seção 2](#2-autenticação-2fa-com-totp) |
+| Repositório público e commits da equipe | https://github.com/sauloribeiroo/InventoryManager, com branches e Pull Requests | [Seção 10](#10-equipe) |
+| Deploy externo | Os dois serviços no Render | [Seção 7](#7-deploy) |
+| Execução e implantação | Passo a passo local e no Render | [Seção 3](#3-como-rodar-localmente) e [seção 7](#7-deploy) |
+| Endpoints e fluxos de integração | Tabelas de endpoints dos dois sistemas e diagramas dos fluxos | [Seção 5](#5-endpoints-e-exemplos-de-requisição) e [seção 9](#fluxos-de-integração) |
+| Testes | 204 testes no InventoryManager e 26 na WarrantyAPI (`npm test`), com as APIs externas simuladas | [Seção 3](#scripts) |
+
+### Como avaliar em 5 minutos
+1. Abra https://warraty-api.onrender.com/health e espere responder `{"status":"ok"...}`. O plano gratuito do Render "dorme", e o primeiro acesso leva até 50 s.
+2. Abra https://inventorymanager-pjpd.onrender.com e entre com um **técnico** (senhas enviadas junto com a entrega).
+3. Configure o 2FA lendo o QR Code com um app autenticador (Google Authenticator, Authy...).
+4. No estoque, veja a coluna **Garantia**: o monitor LG (TI-0004) aparece vencido.
+5. Empreste o **MacBook (TI-0002)**: o empréstimo é registrado. Tente emprestar o **monitor LG (TI-0004)**: é recusado porque a garantia venceu.
+6. Sem o 2FA, as rotas protegidas respondem `401`. Com outro papel, respondem `403`. A WarrantyAPI sem a chave responde `401`: https://warraty-api.onrender.com/warranties/LG27UQ-90331
+
+---
+
 ## Sumário
 1. [Sobre o sistema](#1-sobre-o-sistema)
 2. [Autenticação: 2FA com TOTP](#2-autenticação-2fa-com-totp)
@@ -943,8 +978,8 @@ function assertWarrantyAllowsLoan(equipment, warranty) {
 | Onde fica o código da WarrantyAPI | Pasta `warranty-api/` neste repositório, com deploy separado no Render | Um só repositório para avaliar e um só histórico de commits |
 | WarrantyAPI fora do ar | Recusar o empréstimo com `503` | Liberar sem verificar anularia a regra da garantia |
 
-### Possível evolução (opcional)
-Se houver tempo, um **webhook no sentido contrário**: a WarrantyAPI avisa o InventoryManager (`POST /integrations/warranty-events`, assinado com HMAC) sobre recall ou garantia vencida, e o equipamento passa para `maintenance`. Não faz parte do escopo mínimo da AV3.
+### Evolução futura
+Um **webhook no sentido contrário**: a WarrantyAPI avisaria o InventoryManager (`POST /integrations/warranty-events`, assinado com HMAC) sobre recall ou garantia vencida, e o equipamento passaria para `maintenance`. Não faz parte do escopo da AV3 e não foi implementado.
 
 ---
 
